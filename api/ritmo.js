@@ -2,6 +2,7 @@ import {get,put,BlobPreconditionFailedError} from "@vercel/blob";
 import {randomBytes,scrypt as scryptCb,timingSafeEqual,createHash,createHmac,randomUUID} from "node:crypto";
 import {promisify} from "node:util";
 import {generatePlan,isValidPlan} from "../lib/engine.js";
+import {readImports,applyProfileImport} from "../lib/imports.js";
 const scrypt=promisify(scryptCb);
 const COOKIE="__Host-ritmo";
 const LIMIT=5, LOCK_MS=15*60*1000;
@@ -45,10 +46,14 @@ function newDraft(workout){return {id:randomUUID(),workoutId:workout.id,startedA
 function validateDraft(input,workout,current){
  if(!input||input.id!==current.id||input.workoutId!==current.workoutId||!Array.isArray(input.sets)||input.sets.length!==workout.exercises.length)throw err(400,"Treino inválido.");
  const sets=input.sets.map((rows,i)=>{if(!Array.isArray(rows)||rows.length!==workout.exercises[i].sets)throw err(400,"Séries inválidas.");
- return rows.map(s=>{if(!s||typeof s.weight!=="string"||typeof s.reps!=="string"||typeof s.done!=="boolean"||s.weight.length>12||s.reps.length>5)throw err(400,"Série inválida.");
+ return rows.map((s,j)=>{if(!s||typeof s.weight!=="string"||typeof s.reps!=="string"||typeof s.done!=="boolean"||s.weight.length>12||s.reps.length>5)throw err(400,"Série inválida.");
  const w=Number(s.weight.replace(",",".")),r=Number(s.reps);
  if(s.done&&(!s.weight.trim()||!s.reps.trim()||!Number.isFinite(w)||w<0||w>1500||!Number.isInteger(r)||r<1||r>300))throw err(400,"Preencha carga e repetições válidas. Use 0 kg para peso corporal.");
- return {weight:s.done?String(w):s.weight,reps:s.done?String(r):s.reps,done:s.done};});});
+ const blocks=typeof s.blocks==="string"?s.blocks:"";
+ if(blocks.length>80||blocks&&!/^\d{1,3}(?:\+\d{1,3})*$/.test(blocks))throw err(400,"Use repetições separadas por + nos blocos.");
+ if(blocks&&workout.exercises[i].series?.[j]?.kind!=="m")throw err(400,"Blocos inválidos.");
+ if(s.done&&blocks&&blocks.split("+").reduce((n,x)=>n+Number(x),0)!==r)throw err(400,"A soma dos blocos precisa corresponder às repetições.");
+ return {weight:s.done?String(w):s.weight,reps:s.done?String(r):s.reps,done:s.done,...(blocks?{blocks}:{})};});});
  const cardio=Number(input.cardio||0);if(!Number.isInteger(cardio)||cardio<0||cardio>300)throw err(400,"Cardio inválido.");
  return {...current,sets,cardio};
 }
@@ -57,12 +62,14 @@ export default async function handler(req,res){
  const send=(n,value)=>res.status(n).json(value);
  try{
   if(!["GET","POST"].includes(req.method)){res.setHeader("Allow","GET, POST");return send(405,{error:"Método inválido."})}
-  const {secret,profiles}=config();
+  const {secret,profiles}=config(),imports=readImports();
+  const imported=(a,u)=>applyProfileImport(a,Object.hasOwn(imports,u)?imports[u]:null);
+  const importCurrent=async(current,u)=>{const a=imported(current.data,u);if(a===current.data)return a;a.revision=(a.revision||0)+1;await writeAccount(u,a,current.etag);return a};
   if(req.method==="GET"){
    const t=getToken(req,secret);if(!t||!Object.hasOwn(profiles,t.u))return send(401,{error:"Entre para continuar."});
    const current=await readAccount(t.u);
    if(!current||current.data.sessionVersion!==t.v)return send(401,{error:"Sessão expirada."});
-   return send(200,viewData(current.data,t.u));
+   return send(200,viewData(await importCurrent(current,t.u),t.u));
   }
   if(!validOrigin(req)||!String(req.headers["content-type"]||"").startsWith("application/json"))return send(403,{error:"Solicitação não autorizada."});
   const b=bodyOf(req);
@@ -76,13 +83,14 @@ export default async function handler(req,res){
     if(typeof b.code!=="string"||b.code.length>100||!constant(sha(b.code.trim().toUpperCase()),profile.activationHash))return send(401,{error:"Usuário, senha ou código inválido."});
     const pwd=await passwordHash(b.password);
     if(profile.plan&&!isValidPlan(profile.plan))throw err(503,"Ficha inicial inválida.");
-    const account={displayName:profile.name,credentials:pwd,sessionVersion:randomBytes(18).toString("hex"),protectPlan:!!profile.plan,plan:profile.plan||null,history:[],questionnaire:null,draft:null,next:0,revision:1,failed:0,lockUntil:0};
+    let account={displayName:profile.name,credentials:pwd,sessionVersion:randomBytes(18).toString("hex"),protectPlan:!!profile.plan,plan:profile.plan||null,history:[],questionnaire:null,draft:null,next:0,revision:1,failed:0,lockUntil:0};
+    account=imported(account,u);
     await writeAccount(u,account,null);
     setCookie(res,tokenFor(u,secret,account.sessionVersion));
     return send(201,viewData(account,u));
    }
    if(!current)return send(401,{error:"Primeiro acesso: ative seu usuário com o código individual."});
-   const a=current.data;
+   let a=current.data;
    if((a.lockUntil||0)>Date.now())return send(429,{error:"Muitas tentativas. Aguarde 15 minutos."});
    const pwd=await passwordHash(b.password,a.credentials.salt);
    if(!constant(pwd.hash,a.credentials.hash)){
@@ -90,7 +98,8 @@ export default async function handler(req,res){
     await writeAccount(u,{...a,failed,lockUntil:failed>=LIMIT?Date.now()+LOCK_MS:0},current.etag);
     return send(401,{error:"Usuário ou senha inválidos."});
    }
-   if(a.failed||a.lockUntil)await writeAccount(u,{...a,failed:0,lockUntil:0},current.etag);
+   const upgraded=imported(a,u);
+   if(upgraded!==a||a.failed||a.lockUntil){a={...upgraded,failed:0,lockUntil:0,revision:(upgraded.revision||0)+(upgraded!==a?1:0)};await writeAccount(u,a,current.etag);}
    setCookie(res,tokenFor(u,secret,a.sessionVersion));return send(200,viewData(a,u));
   }
   const t=getToken(req,secret);
@@ -128,12 +137,12 @@ export default async function handler(req,res){
    else {
     if(!draft.sets.flat().some(s=>s.done))throw err(400,"Registre pelo menos uma série.");
     if(a.history?.some(h=>h.id===draft.id))return send(200,viewData(a,t.u));
-    const record={...draft,endedAt:now(),title:workout.title,focus:workout.focus,exercises:workout.exercises.map(e=>e.name)};
+    const record={...draft,endedAt:now(),title:workout.title,focus:workout.focus,exercises:workout.exercises.map(e=>e.name),seriesKinds:workout.exercises.map(e=>e.series?.map(s=>s.kind)||Array(e.sets).fill("w"))};
     a={...a,history:[record,...(a.history||[])],draft:null,next:(a.plan.workouts.findIndex(w=>w.id===workout.id)+1)%a.plan.workouts.length};
    }
   }else if(b.action==="discard")a={...a,draft:null};
   else throw err(400,"Ação inválida.");
-  a.revision=(a.revision||0)+1;
+  a=imported(a,t.u);a.revision=(a.revision||0)+1;
   await writeAccount(t.u,a,current.etag);return send(200,viewData(a,t.u));
  }catch(e){
   // No passwords, questionnaire answers, tokens or blob contents are logged.

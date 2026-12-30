@@ -23,3 +23,6 @@ Aplicação web mobile-first, instalável na tela inicial do iPhone. Três perfi
 - Lipedema Standard of Care: https://pmc.ncbi.nlm.nih.gov/articles/PMC8652358/
 
 A divisão, carga, volume e recuperação são individualizados. Para atividades limitadas por condições de saúde, a pessoa deve seguir orientação profissional. Repita o questionário quando houver mudanças relevantes.
+
+## Importação de diário existente
+`RITMO_PROFILE_IMPORTS` é um JSON sensível opcional no servidor: cada chave de usuário contém `version` (inteiro crescente), `plan` (ficha), `history` (registros previamente confirmados, IDs estáveis). A importação é aplicada na ativação, no próximo login/GET autenticado ou após terminar um rascunho; preserva credenciais e sessões existentes, não duplica IDs e nunca afeta contas sem ficha protegida. Dados privados devem ficar apenas na variável secreta de produção. As fichas manuais suportam detalhes por série (`series`: kind p/w/m, reps, rir, pct, rest), inclusive Muscle Round com registro de blocos.

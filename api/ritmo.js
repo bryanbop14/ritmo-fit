@@ -1,4 +1,4 @@
-import {get,put,BlobPreconditionFailedError} from "@vercel/blob";
+import {createAccountStorage,retryConflict} from "../lib/account-storage.js";
 import {randomBytes,scrypt as scryptCb,timingSafeEqual,createHash,createHmac,randomUUID} from "node:crypto";
 import {promisify} from "node:util";
 import {generatePlan,isValidPlan} from "../lib/engine.js";
@@ -11,23 +11,9 @@ const constant=(a,b)=>{const x=Buffer.from(String(a)),y=Buffer.from(String(b));r
 const err=(status,message)=>Object.assign(new Error(message),{status});
 function config(){const secret=process.env.RITMO_SESSION_SECRET;if(!secret||secret.length<32)throw err(503,"Configuração de acesso indisponível.");let profiles;try{profiles=JSON.parse(process.env.RITMO_PROFILES||"{}")}catch{throw err(503,"Configuração de acesso indisponível.")}return {secret,profiles}}
 function pathFor(name){return "ritmo-v1/accounts/"+sha(name)+".json"}
-async function readAccount(name){
- const response=await get(pathFor(name),{access:"private",useCache:false});
- if(!response||response.statusCode===404)return null;
- if(response.statusCode!==200||!response.stream)throw err(503,"Não foi possível ler seus registros.");
- const data=await new Response(response.stream).json();
- const etag=response.blob?.etag;
- if(!etag)throw err(503,"Não foi possível validar a revisão dos registros.");
- return {data,etag};
-}
-async function writeAccount(name,data,etag){
- const options={access:"private",addRandomSuffix:false,contentType:"application/json",allowOverwrite:!!etag};
- if(etag)options.ifMatch=etag;
- try{return await put(pathFor(name),JSON.stringify(data),options)}catch(e){
-  if(e instanceof BlobPreconditionFailedError||/already exists|precondition|overwrite|etag/i.test(e?.message||""))throw err(409,"Os registros mudaram. Atualize a tela e tente novamente.");
-  throw e;
- }
-}
+const storage=createAccountStorage();
+const readAccount=name=>storage.read(pathFor(name));
+const writeAccount=(name,data,etag)=>storage.write(pathFor(name),data,etag);
 function passwordValid(p){return typeof p==="string"&&p.length>=10&&p.length<=128}
 async function passwordHash(password,salt=randomBytes(16).toString("hex")){const b=await scrypt(password,salt,64,{N:131072,r:8,p:1,maxmem:192*1024*1024});return {salt,hash:b.toString("hex")}}
 function tokenFor(username,secret,v){const payload=Buffer.from(JSON.stringify({u:username,v,exp:Date.now()+30*864e5})).toString("base64url");return payload+"."+createHmac("sha256",secret).update(payload).digest("base64url")}
@@ -64,12 +50,15 @@ export default async function handler(req,res){
   if(!["GET","POST"].includes(req.method)){res.setHeader("Allow","GET, POST");return send(405,{error:"Método inválido."})}
   const {secret,profiles}=config(),imports=readImports();
   const imported=(a,u)=>applyProfileImport(a,Object.hasOwn(imports,u)?imports[u]:null);
-  const importCurrent=async(current,u)=>{const a=imported(current.data,u);if(a===current.data)return a;a.revision=(a.revision||0)+1;await writeAccount(u,a,current.etag);return a};
+  const importCurrent=async(u,version)=>retryConflict(async()=>{
+   const current=await readAccount(u);
+   if(!current||current.data.sessionVersion!==version)throw err(401,"Sessão expirada.");
+   const a=imported(current.data,u);if(a===current.data)return a;
+   a.revision=(a.revision||0)+1;await writeAccount(u,a,current.etag);return a
+  });
   if(req.method==="GET"){
    const t=getToken(req,secret);if(!t||!Object.hasOwn(profiles,t.u))return send(401,{error:"Entre para continuar."});
-   const current=await readAccount(t.u);
-   if(!current||current.data.sessionVersion!==t.v)return send(401,{error:"Sessão expirada."});
-   return send(200,viewData(await importCurrent(current,t.u),t.u));
+   return send(200,viewData(await importCurrent(t.u,t.v),t.u));
   }
   if(!validOrigin(req)||!String(req.headers["content-type"]||"").startsWith("application/json"))return send(403,{error:"Solicitação não autorizada."});
   const b=bodyOf(req);
@@ -77,8 +66,8 @@ export default async function handler(req,res){
    const u=normalizeName(b.username);
    const profile=Object.hasOwn(profiles,u)?profiles[u]:null;
    if(!profile||!passwordValid(b.password))return send(401,{error:"Usuário, senha ou código inválido. A senha precisa ter 10 caracteres ou mais."});
-   const current=await readAccount(u);
    if(b.action==="activate"){
+    const current=await readAccount(u);
     if(current)return send(409,{error:"Este usuário já foi ativado. Entre com a senha cadastrada."});
     if(typeof b.code!=="string"||b.code.length>100||!constant(sha(b.code.trim().toUpperCase()),profile.activationHash))return send(401,{error:"Usuário, senha ou código inválido."});
     const pwd=await passwordHash(b.password);
@@ -89,18 +78,25 @@ export default async function handler(req,res){
     setCookie(res,tokenFor(u,secret,account.sessionVersion));
     return send(201,viewData(account,u));
    }
-   if(!current)return send(401,{error:"Primeiro acesso: ative seu usuário com o código individual."});
-   let a=current.data;
-   if((a.lockUntil||0)>Date.now())return send(429,{error:"Muitas tentativas. Aguarde 15 minutos."});
-   const pwd=await passwordHash(b.password,a.credentials.salt);
-   if(!constant(pwd.hash,a.credentials.hash)){
-    const failed=(a.lockUntil&&a.lockUntil<=Date.now()?0:(a.failed||0))+1;
-    await writeAccount(u,{...a,failed,lockUntil:failed>=LIMIT?Date.now()+LOCK_MS:0},current.etag);
-    return send(401,{error:"Usuário ou senha inválidos."});
-   }
-   const upgraded=imported(a,u);
-   if(upgraded!==a||a.failed||a.lockUntil){a={...upgraded,failed:0,lockUntil:0,revision:(upgraded.revision||0)+(upgraded!==a?1:0)};await writeAccount(u,a,current.etag);}
-   setCookie(res,tokenFor(u,secret,a.sessionVersion));return send(200,viewData(a,u));
+   const result=await retryConflict(async()=>{
+    const current=await readAccount(u);
+    if(!current)throw err(401,"Primeiro acesso: ative seu usuário com o código individual.");
+    let a=current.data;
+    if((a.lockUntil||0)>Date.now())throw err(429,"Muitas tentativas. Aguarde 15 minutos.");
+    const pwd=await passwordHash(b.password,a.credentials.salt);
+    if(!constant(pwd.hash,a.credentials.hash)){
+     const failed=(a.lockUntil&&a.lockUntil<=Date.now()?0:(a.failed||0))+1;
+     await writeAccount(u,{...a,failed,lockUntil:failed>=LIMIT?Date.now()+LOCK_MS:0},current.etag);
+     throw err(401,"Usuário ou senha inválidos.");
+    }
+    const upgraded=imported(a,u);
+    if(upgraded!==a||a.failed||a.lockUntil){
+     a={...upgraded,failed:0,lockUntil:0,revision:(upgraded.revision||0)+(upgraded!==a?1:0)};
+     await writeAccount(u,a,current.etag);
+    }
+    return a;
+   });
+   setCookie(res,tokenFor(u,secret,result.sessionVersion));return send(200,viewData(result,u));
   }
   const t=getToken(req,secret);
   if(b.action==="logout"){setCookie(res,"",0);return send(200,{ok:true})}

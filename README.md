@@ -28,3 +28,14 @@ A divisão, carga, volume e recuperação são individualizados. Para atividades
 `RITMO_PROFILE_IMPORTS` é um JSON sensível opcional no servidor: cada chave de usuário contém `version` (inteiro crescente), `plan` (ficha), `history` (registros previamente confirmados, IDs estáveis). A importação é aplicada na ativação, no próximo login/GET autenticado ou após terminar um rascunho; preserva credenciais e sessões existentes, não duplica IDs e nunca afeta contas sem ficha protegida. Dados privados devem ficar apenas na variável secreta de produção. As fichas manuais suportam detalhes por série (`series`: kind p/w/m, reps, rir, pct, rest), inclusive Muscle Round com registro de blocos.
 
 As leituras de contas usam o ETag canônico da API de metadados antes e depois da leitura sem cache, em vez de depender do ETag de entrega do ficheiro. O login e a importação repetem somente conflitos genuínos e mantêm as escritas condicionais.
+
+### Imagens de exercícios
+As fichas e sessões de treino usam a biblioteca visual local em `public/exercises`.
+As imagens (posições inicial e final, quando disponíveis) são referências de
+identificação, não instruções clínicas ou correções de técnica. As diferenças
+de equipamento/variação são indicadas na janela de cada exercício. As
+ilustrações de origem foram geradas por IA e são distribuídas sob licença CC0
+pelo projeto [Open Exercise Illustrations](https://github.com/hitmanrepo/open-exercise-illustrations).
+Foram reduzidas para WebP de 540 px para uso móvel; a figura de contração
+abdominal é um diagrama original de postura. Os arquivos são servidos pelo
+próprio Ritmo Fit, sem requisições a terceiros durante o treino.

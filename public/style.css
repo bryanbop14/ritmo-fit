@@ -33,3 +33,19 @@ dialog:has(.exerciseMediaModal){max-width:690px;width:calc(100% - 24px);max-heig
 .mediaFrames figcaption{font-size:12px;color:var(--muted);text-align:center;margin-top:7px}
 .mediaNote{margin-top:15px}.mediaCredit{margin-top:14px;font-size:12px}
 @media(max-width:370px){.exercise summary{gap:7px}.exercise summary .exerciseThumb{width:45px;height:45px;flex-basis:45px}.visualRow{gap:10px}}
+
+/* Multi-condition screening and professional-approved program entry */
+.wizard fieldset{border:0;margin:0 0 23px;padding:0;min-width:0}
+.wizard legend{padding:0;width:100%}
+.wizard .multiHint{margin:-5px 0 10px}
+.wizard .option input[type=checkbox]{border-radius:4px;width:20px;height:20px;flex-basis:20px}
+.wizard .option.unavailable{opacity:.46;cursor:not-allowed}
+.wizard .option.consent{margin-top:14px;align-items:flex-start}
+.wizard textarea{width:100%;border:1px solid var(--line);border-radius:12px;background:#263942;color:var(--text);padding:13px;font-family:inherit;font-size:16px;line-height:1.45;resize:vertical}
+.safetyIntro{margin:15px 0 20px}
+.guidedRow{padding:15px 0;margin-top:16px;border-top:1px solid var(--line)}
+.guidedRow .field{margin-bottom:13px}
+.guidedGrid{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8px}
+.guidedGrid input{padding:9px;min-width:0}
+.addGuided{margin:10px 0}
+.questionFooter{display:flex;gap:16px;justify-content:space-between;margin:18px 0}

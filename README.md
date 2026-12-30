@@ -39,3 +39,8 @@ pelo projeto [Open Exercise Illustrations](https://github.com/hitmanrepo/open-ex
 Foram reduzidas para WebP de 540 px para uso móvel; a figura de contração
 abdominal é um diagrama original de postura. Os arquivos são servidos pelo
 próprio Ritmo Fit, sem requisições a terceiros durante o treino.
+
+### Triagem de saúde (v2) e divisão de treino
+A divisão informada é respeitada quando viável (PPL exige três dias e Upper/Lower, dois). Iniciantes e pessoas com contexto clínico recebem parâmetros conservadores; isso não muda automaticamente a divisão escolhida. O modo automático nunca presume que uma condição clínica complexa tenha uma substituição segura: sinais de alerta, piora de sintomas e ausência de liberação impedem a geração; condições musculoesqueléticas e outras restrições específicas exigem o registro de um programa autorizado individualmente. O usuário pode registrar exercícios do catálogo, sessões, séries, repetições, descanso e instruções de execução exatamente como liberados pelo profissional. A lista filtra as proibições declaradas, não representa autorização clínica, e não acrescenta cardio ou aquecimento.
+
+Contas adaptativas anteriores precisam confirmar a nova triagem antes de iniciar outra sessão. O servidor mantém credenciais, registros e fichas protegidas; caso exista um treino antigo em andamento, com confirmação explícita suas séries confirmadas são registradas como histórico parcial antes de substituir a ficha. Não incluímos informações pessoais ou clínicas de usuários no repositório. Referências: revisão sistemática de split/full-body (PMID 38595233), consenso brasileiro sobre lipedema (PMC11815829), orientações NHS sobre joelho, ombro e coluna.

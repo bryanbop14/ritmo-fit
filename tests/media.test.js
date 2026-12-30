@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {existsSync,readFileSync} from "node:fs";
 import {exerciseMedia,exerciseMediaIds,exerciseImage} from "../public/exercise-media.js";
 test("todos os exercícios do catálogo do questionário têm referência visual",()=>{
- const source=readFileSync(new URL("../lib/engine.js",import.meta.url),"utf8").split("const C={")[1].split("const definitions=")[0];
+ const source=readFileSync(new URL("../public/training-rules.js",import.meta.url),"utf8").split("const C={")[1].split("// Shared vocabulary")[0];
  const names=[...source.matchAll(/(?:gym|home|bodyweight):\["([^"]+)"/g)].map(v=>v[1]);
  assert.ok(names.length>=40);
  for(const name of names)assert.ok(exerciseMedia(name),name);

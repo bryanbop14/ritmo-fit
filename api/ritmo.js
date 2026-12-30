@@ -3,6 +3,7 @@ import {randomBytes,scrypt as scryptCb,timingSafeEqual,createHash,createHmac,ran
 import {promisify} from "node:util";
 import {generatePlan,isValidPlan} from "../lib/engine.js";
 import {readImports,applyProfileImport} from "../lib/imports.js";
+import {needsSafetyReview,reviewView,archiveReviewDraft} from "../lib/review.js";
 const scrypt=promisify(scryptCb);
 const COOKIE="__Host-ritmo";
 const LIMIT=5, LOCK_MS=15*60*1000;
@@ -23,7 +24,7 @@ function getToken(req,secret){try{
  const o=JSON.parse(Buffer.from(payload,"base64url").toString("utf8"));return typeof o.u==="string"&&typeof o.v==="string"&&o.exp>Date.now()?o:null;
  }catch{return null}}
 function setCookie(res,value,maxAge=30*86400){res.setHeader("Set-Cookie",COOKIE+"="+value+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge)}
-function viewData(account,user){return {username:user,displayName:account.displayName,plan:account.plan||null,questionnaire:account.questionnaire||null,blockedReason:account.blockedReason||null,history:account.history||[],draft:account.draft||null,next:account.next||0,revision:account.revision||0,protectPlan:!!account.protectPlan}}
+function viewData(account,user){const review=needsSafetyReview(account);return {username:user,displayName:account.displayName,plan:review?null:account.plan||null,questionnaire:account.questionnaire||null,blockedReason:review?null:account.blockedReason||null,history:account.history||[],draft:review?null:account.draft||null,next:account.next||0,revision:account.revision||0,protectPlan:!!account.protectPlan,...reviewView(account)}}
 function normalizeName(x){return typeof x==="string"?x.trim().toLowerCase():""}
 function bodyOf(req){const b=typeof req.body==="string"?JSON.parse(req.body):req.body;if(!b||typeof b!=="object"||Array.isArray(b))throw err(400,"Solicitação inválida.");if(JSON.stringify(b).length>150000)throw err(413,"Solicitação muito grande.");return b}
 function validOrigin(req){if(req.headers["sec-fetch-site"]==="cross-site")return false;const origin=req.headers.origin;if(!origin)return true;try{const u=new URL(origin);return u.host===req.headers.host||(req.headers["x-forwarded-host"]&&u.host===req.headers["x-forwarded-host"].split(",")[0].trim())}catch{return false}}
@@ -115,10 +116,12 @@ export default async function handler(req,res){
    await writeAccount(t.u,a,current.etag);setCookie(res,tokenFor(t.u,secret,a.sessionVersion));return send(200,viewData(a,t.u));
   }
   if(b.revision!==a.revision)throw err(409,"Os registros mudaram em outro aparelho. Atualize a tela.");
+  if(needsSafetyReview(a)&&["start","save","finish","discard"].includes(b.action))throw err(409,"Atualize primeiro a triagem de saúde. Seu histórico foi preservado.");
   if(b.action==="questionnaire"){
    if(a.protectPlan)throw err(403,"Sua ficha já está configurada.");
-   if(a.draft)throw err(409,"Conclua ou descarte o treino antes de trocar a ficha.");
+   if(a.draft&&!needsSafetyReview(a))throw err(409,"Conclua ou descarte o treino antes de trocar a ficha.");
    let p;try{p=generatePlan(b.answers)}catch(e){throw err(400,e.message)}
+   if(a.draft)a=archiveReviewDraft(a,b.confirmArchive);
    a={...a,questionnaire:p.answers,blockedReason:p.blocked?p.reason:null,plan:p.blocked?null:p,next:0};
   }else if(b.action==="start"){
    if(!isValidPlan(a.plan))throw err(409,"Preencha o questionário primeiro.");
@@ -129,6 +132,7 @@ export default async function handler(req,res){
    if(!a.draft||!a.plan)throw err(409,"Nenhum treino em andamento.");
    const workout=a.plan.workouts.find(w=>w.id===a.draft.workoutId);if(!workout)throw err(409,"Ficha indisponível.");
    const draft=validateDraft(b.draft,workout,a.draft);
+   if(a.plan.cardioDisabled&&draft.cardio!==0)throw err(400,"Esta ficha não inclui cardio.");
    if(b.action==="save")a={...a,draft};
    else {
     if(!draft.sets.flat().some(s=>s.done))throw err(400,"Registre pelo menos uma série.");

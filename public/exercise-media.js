@@ -5,6 +5,9 @@ const normalize = name => String(name ?? "").normalize("NFD").replace(/[\u0300-\
 function add(id,names,note="",setupOnly=false){
  for(const name of names)media.set(normalize(name),{id,note,setupOnly});
 }
+add("seated-dumbbell-curl",["Rosca sentada com halteres leves"],"Referência da postura sentada. Apoie o tronco, mantenha os braços junto ao corpo e use apenas a carga e amplitude já orientadas.");
+add("seated-dumbbell-curl",["Flexão e extensão de cotovelos sentada, sem carga"],"A imagem mostra halteres, mas nesta variante NÃO use pesos. Apoie o tronco e mantenha os braços junto ao corpo.");
+add("seated-calf-raise",["Elevação de calcanhares sentada, sem carga"],"Referência da postura sentada e do movimento dos tornozelos. Execute SEM pesos ou pressão adicional sobre o joelho.");
 add("leg-press-moving-plate",["Leg press horizontal"]);
 add("box-squat",["Agachamento assistido à cadeira","Sentar e levantar de cadeira"],"Referência do movimento de sentar e levantar. A cadeira firme e o apoio indicado na ficha substituem o banco.");
 add("hip-thrust-machine",["Elevação pélvica na máquina","Elevação pélvica"]);

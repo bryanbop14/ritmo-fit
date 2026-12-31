@@ -49,3 +49,16 @@ dialog:has(.exerciseMediaModal){max-width:690px;width:calc(100% - 24px);max-heig
 .guidedGrid input{padding:9px;min-width:0}
 .addGuided{margin:10px 0}
 .questionFooter{display:flex;gap:16px;justify-content:space-between;margin:18px 0}
+
+/* Adaptive program, accessible on narrow screens. */
+.safetyPanel{margin:16px 0;padding:16px;border:1px solid #456049;border-radius:18px;background:#1a2b22;overflow-wrap:anywhere}
+.safetyPanel.reviewPanel{border-color:#9e7951;background:#30291f}
+.safetyPanel .sectionHead{align-items:flex-start;gap:8px}
+.safetyPanel h2{font-size:19px;line-height:1.25;margin:0}
+.safetyPanel h3{font-size:14px;margin:14px 0 6px}
+.safetyPanel ul{padding-left:20px;margin:5px 0 12px;font-size:14px;line-height:1.5}
+.safetyPanel .small,.reviewReason{line-height:1.5;margin:8px 0}
+.safetyPanel .btn{margin-top:12px;min-height:48px}
+.reviewReason{font-size:14px;color:#ffdfb0}
+.startReason{margin:10px 0;line-height:1.5}
+.safetyPanel .pill{white-space:nowrap;flex-shrink:0}

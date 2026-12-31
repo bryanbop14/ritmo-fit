@@ -1,9 +1,9 @@
 import {createAccountStorage,retryConflict} from "../lib/account-storage.js";
 import {randomBytes,scrypt as scryptCb,timingSafeEqual,createHash,createHmac,randomUUID} from "node:crypto";
 import {promisify} from "node:util";
-import {generatePlan,isValidPlan} from "../lib/engine.js";
+import {generatePlan,isValidPlan,workoutStartReason} from "../lib/engine.js";
 import {readImports,applyProfileImport} from "../lib/imports.js";
-import {needsSafetyReview,reviewView,archiveReviewDraft} from "../lib/review.js";
+import {needsSafetyReview,reviewView,archiveReviewDraft,upgradeAdaptivePlan} from "../lib/review.js";
 const scrypt=promisify(scryptCb);
 const COOKIE="__Host-ritmo";
 const LIMIT=5, LOCK_MS=15*60*1000;
@@ -29,13 +29,14 @@ function normalizeName(x){return typeof x==="string"?x.trim().toLowerCase():""}
 function bodyOf(req){const b=typeof req.body==="string"?JSON.parse(req.body):req.body;if(!b||typeof b!=="object"||Array.isArray(b))throw err(400,"Solicitação inválida.");if(JSON.stringify(b).length>150000)throw err(413,"Solicitação muito grande.");return b}
 function validOrigin(req){if(req.headers["sec-fetch-site"]==="cross-site")return false;const origin=req.headers.origin;if(!origin)return true;try{const u=new URL(origin);return u.host===req.headers.host||(req.headers["x-forwarded-host"]&&u.host===req.headers["x-forwarded-host"].split(",")[0].trim())}catch{return false}}
 const now=()=>new Date().toISOString();
-function newDraft(workout){return {id:randomUUID(),workoutId:workout.id,startedAt:now(),sets:workout.exercises.map(e=>Array.from({length:e.sets},()=>({weight:"",reps:"",done:false}))),cardio:0}}
+function newDraft(workout){return {id:randomUUID(),workoutId:workout.id,startedAt:now(),sets:workout.exercises.map(e=>Array.from({length:e.sets},()=>({weight:e.noExternalLoad?"0":"",reps:"",done:false}))),cardio:0}}
 function validateDraft(input,workout,current){
  if(!input||input.id!==current.id||input.workoutId!==current.workoutId||!Array.isArray(input.sets)||input.sets.length!==workout.exercises.length)throw err(400,"Treino inválido.");
  const sets=input.sets.map((rows,i)=>{if(!Array.isArray(rows)||rows.length!==workout.exercises[i].sets)throw err(400,"Séries inválidas.");
  return rows.map((s,j)=>{if(!s||typeof s.weight!=="string"||typeof s.reps!=="string"||typeof s.done!=="boolean"||s.weight.length>12||s.reps.length>5)throw err(400,"Série inválida.");
  const w=Number(s.weight.replace(",",".")),r=Number(s.reps);
  if(s.done&&(!s.weight.trim()||!s.reps.trim()||!Number.isFinite(w)||w<0||w>1500||!Number.isInteger(r)||r<1||r>300))throw err(400,"Preencha carga e repetições válidas. Use 0 kg para peso corporal.");
+ if(workout.exercises[i].noExternalLoad&&s.weight!=="0")throw err(400,"Este movimento é sem carga externa. Use 0 kg.");
  const blocks=typeof s.blocks==="string"?s.blocks:"";
  if(blocks.length>80||blocks&&!/^\d{1,3}(?:\+\d{1,3})*$/.test(blocks))throw err(400,"Use repetições separadas por + nos blocos.");
  if(blocks&&workout.exercises[i].series?.[j]?.kind!=="m")throw err(400,"Blocos inválidos.");
@@ -50,7 +51,7 @@ export default async function handler(req,res){
  try{
   if(!["GET","POST"].includes(req.method)){res.setHeader("Allow","GET, POST");return send(405,{error:"Método inválido."})}
   const {secret,profiles}=config(),imports=readImports();
-  const imported=(a,u)=>applyProfileImport(a,Object.hasOwn(imports,u)?imports[u]:null);
+  const imported=(a,u)=>upgradeAdaptivePlan(applyProfileImport(a,Object.hasOwn(imports,u)?imports[u]:null));
   const importCurrent=async(u,version)=>retryConflict(async()=>{
    const current=await readAccount(u);
    if(!current||current.data.sessionVersion!==version)throw err(401,"Sessão expirada.");
@@ -115,6 +116,7 @@ export default async function handler(req,res){
    a={...a,credentials:await passwordHash(b.newPassword),sessionVersion:randomBytes(18).toString("hex"),failed:0,lockUntil:0,revision:a.revision+1};
    await writeAccount(t.u,a,current.etag);setCookie(res,tokenFor(t.u,secret,a.sessionVersion));return send(200,viewData(a,t.u));
   }
+  if(b.action==="start"&&upgradeAdaptivePlan(a)!==a){await importCurrent(t.u,t.v);throw err(409,"Sua ficha foi atualizada. Confira a nova divisão e as restrições antes de iniciar.");}
   if(b.revision!==a.revision)throw err(409,"Os registros mudaram em outro aparelho. Atualize a tela.");
   if(needsSafetyReview(a)&&["start","save","finish","discard"].includes(b.action))throw err(409,"Atualize primeiro a triagem de saúde. Seu histórico foi preservado.");
   if(b.action==="questionnaire"){
@@ -125,8 +127,9 @@ export default async function handler(req,res){
    a={...a,questionnaire:p.answers,blockedReason:p.blocked?p.reason:null,plan:p.blocked?null:p,next:0};
   }else if(b.action==="start"){
    if(!isValidPlan(a.plan))throw err(409,"Preencha o questionário primeiro.");
-   if(a.draft)return send(200,viewData(a,t.u));
    const workout=a.plan.workouts.find(w=>w.id===b.workoutId);if(!workout)throw err(400,"Ficha desconhecida.");
+   const reason=workoutStartReason(a.plan,workout);if(reason)throw err(409,reason);
+   if(a.draft)return send(200,viewData(a,t.u));
    a={...a,draft:newDraft(workout)};
   }else if(b.action==="save"||b.action==="finish"){
    if(!a.draft||!a.plan)throw err(409,"Nenhum treino em andamento.");
